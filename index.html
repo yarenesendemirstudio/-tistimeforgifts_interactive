@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Christmas – Interactive Artwork</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#07110a}
+body{display:grid;place-items:center;touch-action:none}
+#stage{position:relative;width:min(100vw,177.7778vh);height:min(100vh,56.25vw);overflow:hidden;background:#07110a;isolation:isolate}
+#video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.layer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#fog{z-index:2;touch-action:none;pointer-events:auto}
+#snow{z-index:3;pointer-events:none}
+#hint{position:absolute;z-index:4;left:50%;bottom:3%;transform:translateX(-50%);color:rgba(255,255,255,.92);font:500 clamp(11px,1.3vw,15px)/1.3 system-ui,sans-serif;letter-spacing:.12em;text-shadow:0 2px 9px #000;white-space:nowrap;pointer-events:none;opacity:.82;transition:opacity 1s}
+#sound{position:absolute;z-index:5;right:14px;top:14px;border:1px solid #ffffff70;background:#07110acc;color:#fff;border-radius:20px;padding:8px 13px;font:12px system-ui;cursor:pointer}
+#start{position:absolute;z-index:6;inset:0;display:grid;place-items:center;background:#07110a99;color:#fff;font:14px system-ui;cursor:pointer}
+#start span{border:1px solid #ffffff88;border-radius:30px;padding:12px 20px;background:#07110acc}
+#start.hidden{display:none}
+</style>
+</head>
+<body>
+<div id="stage">
+  <!-- Keep christmas_artwork.mp4 in the same folder as this HTML file. -->
+  <video id="video" src="christmas_artwork.mp4" playsinline muted loop preload="metadata"></video>
+  <canvas id="fog" class="layer"></canvas>
+  <canvas id="snow" class="layer"></canvas>
+  <div id="hint">BUĞULU CAMI PARMAĞINLA TEMİZLE</div>
+  <button id="sound" type="button">Sesi Aç</button>
+  <div id="start"><span>Deneyimi Başlat</span></div>
+</div>
+<script>
+(()=>{
+'use strict';
+const video=document.getElementById('video');
+// Keep the artwork running continuously; the ended fallback covers browsers
+// that occasionally fail to restart a locally hosted video with the loop flag.
+video.loop = true;
+video.addEventListener('ended',()=>{ video.currentTime = 0; video.play().catch(()=>{}); });
+const fogCanvas=document.getElementById('fog'), fogCtx=fogCanvas.getContext('2d',{alpha:true});
+const snowCanvas=document.getElementById('snow'), snowCtx=snowCanvas.getContext('2d',{alpha:true});
+const stage=document.getElementById('stage'), hint=document.getElementById('hint');
+const sound=document.getElementById('sound'), start=document.getElementById('start');
+let fw=0,fh=0,sw=0,sh=0,mask,maskCtx,fogTexture,particles=[],clearDabs=[];
+let active=false,last=0,raf=0,prevPointer=null,lastDab=null;
+const rand=(a,b)=>a+Math.random()*(b-a);
+
+function makeFogTexture(w,h){
+  const c=document.createElement('canvas');c.width=w;c.height=h;
+  const g=c.getContext('2d');
+  // Subtle cool-grey condensation veil with irregular, soft fog banks.
+  g.fillStyle='rgba(220,230,228,.58)';g.fillRect(0,0,w,h);
+  for(let i=0;i<95;i++){
+    const x=rand(0,w),y=rand(0,h),r=rand(Math.min(w,h)*.035,Math.min(w,h)*.19);
+    const a=rand(.12,.26),gr=g.createRadialGradient(x,y,0,x,y,r);
+    gr.addColorStop(0,`rgba(245,249,247,${a})`);
+    gr.addColorStop(.55,`rgba(229,238,235,${a*.9})`);
+    gr.addColorStop(1,'rgba(205,220,218,0)');
+    g.fillStyle=gr;g.beginPath();g.arc(x,y,r,0,Math.PI*2);g.fill();
+  }
+  // Fine condensation grain.
+  for(let i=0;i<1450;i++){
+    const x=rand(0,w),y=rand(0,h),r=rand(.35,1.15);
+    g.fillStyle=`rgba(255,255,255,${rand(.04,.12)})`;
+    g.beginPath();g.arc(x,y,r,0,Math.PI*2);g.fill();
+  }
+  // Sparse tiny droplets and faint vertical moisture trails.
+  for(let i=0;i<115;i++){
+    const x=rand(0,w),y=rand(0,h),r=rand(.6,2.2);
+    g.fillStyle=`rgba(247,252,250,${rand(.10,.23)})`;
+    g.beginPath();g.ellipse(x,y,r*.72,r*1.25,0,0,Math.PI*2);g.fill();
+    g.strokeStyle='rgba(255,255,255,.10)';g.lineWidth=.6;
+    g.beginPath();g.moveTo(x,y+r);g.lineTo(x+rand(-.5,.5),y+r*rand(2,4));g.stroke();
+  }
+  return c;
+}
+function makeFlake(size,style){
+  const c=document.createElement('canvas'),pad=5,dim=Math.ceil(size*2+pad*2);
+  c.width=c.height=dim;const g=c.getContext('2d');g.translate(dim/2,dim/2);
+  g.lineCap='round';g.lineJoin='round';
+  const z=size;
+  g.strokeStyle=style==='hero'?'rgba(255,255,255,.96)':'rgba(246,250,255,.9)';
+  g.lineWidth=style==='hero'?Math.max(1,size*.075):Math.max(.7,size*.065);
+  for(let a=0;a<6;a++){
+    g.save();g.rotate(a*Math.PI/3);
+    g.beginPath();g.moveTo(0,-z);g.lineTo(0,z);g.stroke();
+    const levels=style==='hero'?[.22,.42,.62,.82]:[.36,.68];
+    for(const k of levels){
+      const y=-z+k*z*2,br=z*(style==='hero'?.25:.19);
+      for(const d of [-1,1]){
+        g.beginPath();g.moveTo(0,y);g.lineTo(d*br,y-br*.68);g.stroke();
+      }
+    }
+    if(style==='hero'){
+      g.beginPath();g.moveTo(0,-z*.83);g.lineTo(-z*.13,-z*.98);g.moveTo(0,-z*.83);g.lineTo(z*.13,-z*.98);g.stroke();
+    }
+    g.restore();
+  }
+  g.fillStyle='#fff';g.beginPath();g.arc(0,0,Math.max(.8,size*.09),0,Math.PI*2);g.fill();
+  return c;
+}
+function resize(){
+  const r=stage.getBoundingClientRect();
+  // Render effects at reduced internal resolution; the video itself stays on the GPU.
+  const fd=.58,sd=.72;
+  fw=Math.max(2,Math.round(r.width*fd));fh=Math.max(2,Math.round(r.height*fd));
+  sw=Math.max(2,Math.round(r.width*sd));sh=Math.max(2,Math.round(r.height*sd));
+  fogCanvas.width=fw;fogCanvas.height=fh;
+  snowCanvas.width=sw;snowCanvas.height=sh;
+  mask=document.createElement('canvas');mask.width=fw;mask.height=fh;
+  maskCtx=mask.getContext('2d',{willReadFrequently:false});
+  maskCtx.fillStyle='#fff';maskCtx.fillRect(0,0,fw,fh);
+  fogTexture=makeFogTexture(fw,fh);
+  createSnow();
+}
+function createSnow(){
+  particles=[];
+  const count=Math.round(Math.min(175,Math.max(115,stage.clientWidth/8.8)));
+  const hero=makeFlake(13,'hero'),mid=makeFlake(7,'mid');
+  for(let i=0;i<count;i++){
+    const q=Math.random();
+    let kind,size,sprite=null;
+    if(q<.16){kind='hero';size=rand(15,26);sprite=hero}
+    else if(q<.48){kind='mid';size=rand(8,15);sprite=mid}
+    else if(q<.78){kind='tiny';size=rand(1.2,2.8)}
+    else {kind='blur';size=rand(3,7)}
+    particles.push({x:rand(0,sw),y:rand(0,sh),kind,size,sprite,
+      speed:rand(.45,1.35)*(kind==='blur'?1.35:1),
+      drift:rand(-.42,.42),phase:rand(0,Math.PI*2),alpha:kind==='blur'?rand(.18,.34):rand(.55,.95),
+      angle:rand(0,Math.PI*2),spin:rand(-.006,.006),vx:0,vy:0,lastKick:0,
+      sparklePhase:rand(0,Math.PI*2),sparkleSeed:rand(0,1)});
+  }
+}
+function erase(x,y){
+  // Each cleaned spot gets its own timer, so separate wipes return one after another.
+  const radius=Math.max(fw*.065,32), now=performance.now();
+  if(lastDab && Math.hypot(x-lastDab.x,y-lastDab.y)<radius*.20) return;
+  clearDabs.push({x,y,radius,at:now});
+  lastDab={x,y};
+}
+function scatterSnow(x,y,swipeX,swipeY,speed){
+  // Nearby flakes respond to the direction and speed of the finger swipe.
+  const sx=x/fw*sw, sy=y/fh*sh, radius=Math.max(48,Math.min(sw,sh)*.12), now=performance.now();
+  const wind=Math.min(1.9,Math.max(0,speed||0)/18);
+  for(const p of particles){
+    const dx=p.x-sx, dy=p.y-sy, d=Math.hypot(dx,dy);
+    if(d<radius && now-p.lastKick>70){
+      const falloff=1-d/radius, nx=dx/(d||1), ny=dy/(d||1);
+      const push=(1.5+falloff*2.8+wind*5.2)*falloff;
+      p.vx=Math.max(-9,Math.min(9,p.vx+nx*push+swipeX*(.45+wind*2.1)*falloff));
+      p.vy=Math.max(-8,Math.min(8,p.vy+ny*push-.55*falloff+swipeY*(.25+wind*1.25)*falloff));
+      p.spin+=rand(-.035,.035)*(falloff+wind);
+      p.lastKick=now;
+    }
+  }
+}
+function scrub(e){
+  const r=fogCanvas.getBoundingClientRect();
+  const x=(e.clientX-r.left)/r.width*fw, y=(e.clientY-r.top)/r.height*fh;
+  erase(x,y);
+  const now={x:e.clientX,y:e.clientY};
+  if(prevPointer){
+    const dx=now.x-prevPointer.x,dy=now.y-prevPointer.y,len=Math.hypot(dx,dy)||1;
+    const elapsed=Math.max(8,performance.now()-(prevPointer.time||performance.now()-16));
+    const speed=len/elapsed*16;
+    scatterSnow(x,y,dx/len,dy/len,speed);
+  }else scatterSnow(x,y,0,0,0);
+  now.time=performance.now();prevPointer=now;
+  hint.style.opacity='0';
+}
+fogCanvas.addEventListener('pointerdown',e=>{active=true;fogCanvas.setPointerCapture(e.pointerId);scrub(e)});
+fogCanvas.addEventListener('pointermove',e=>{if(active)scrub(e)});
+function endScrub(){active=false;prevPointer=null;lastDab=null}
+fogCanvas.addEventListener('pointerup',endScrub);
+fogCanvas.addEventListener('pointercancel',endScrub);
+sound.addEventListener('click',()=>{video.muted=!video.muted;sound.textContent=video.muted?'Sesi Aç':'Sesi Kapat'});
+start.addEventListener('click',async()=>{
+  start.classList.add('hidden');
+  try{await video.play()}catch(e){start.classList.remove('hidden');start.querySelector('span').textContent='Videoyu başlatmak için tekrar dokun'}
+});
+function drawSnow(dt){
+  snowCtx.clearRect(0,0,sw,sh);
+  for(const p of particles){
+    p.vx*=Math.pow(.935,dt);p.vy*=Math.pow(.935,dt);
+    p.y+=(p.speed+p.vy)*dt;p.x+=(p.drift+Math.sin(p.phase+p.y*.004)*.32+p.vx)*dt;
+    p.phase+=.008*dt;p.angle+=p.spin*dt;p.spin*=Math.pow(.985,dt);
+    if(p.y>sh+32){p.y=-28;p.x=rand(0,sw);p.vx=0;p.vy=0}
+    if(p.x<-30){p.x=sw+25;p.vx=0}if(p.x>sw+30){p.x=-25;p.vx=0}
+    snowCtx.save();
+    let twinkle=0;
+    if(p.kind==='hero'){p.sparklePhase+=.012*dt;twinkle=Math.pow(Math.max(0,Math.sin(p.sparklePhase)),18)*(.25+.55*p.sparkleSeed);}
+    snowCtx.globalAlpha=Math.min(1,p.alpha+twinkle);
+    if(p.kind==='hero'||p.kind==='mid'){
+      const d=p.kind==='hero'?p.size:p.size*.88;
+      snowCtx.translate(p.x,p.y);snowCtx.rotate(p.angle);
+      snowCtx.drawImage(p.sprite,-d,-d,d*2,d*2);
+      if(p.kind==='hero'&&twinkle>.28){
+        snowCtx.save();snowCtx.globalAlpha=twinkle*.65;snowCtx.strokeStyle='rgba(255,255,255,.95)';snowCtx.lineWidth=1.1;snowCtx.shadowColor='#fff';snowCtx.shadowBlur=9;
+        const gl=d*.72;snowCtx.beginPath();snowCtx.moveTo(-gl,0);snowCtx.lineTo(gl,0);snowCtx.moveTo(0,-gl);snowCtx.lineTo(0,gl);snowCtx.stroke();snowCtx.restore();
+      }
+    }else if(p.kind==='blur'){
+      snowCtx.shadowColor='rgba(255,255,255,.9)';snowCtx.shadowBlur=p.size*1.4;
+      snowCtx.fillStyle='rgba(255,255,255,.62)';snowCtx.beginPath();snowCtx.arc(p.x,p.y,p.size*.55,0,Math.PI*2);snowCtx.fill();
+    }else{
+      snowCtx.fillStyle='rgba(255,255,255,.95)';snowCtx.beginPath();snowCtx.arc(p.x,p.y,p.size,0,Math.PI*2);snowCtx.fill();
+    }
+    snowCtx.restore();
+  }
+}
+function render(t){
+  raf=requestAnimationFrame(render);
+  if(!fw)return;
+  const dt=Math.min(2,(t-(last||t))/16.67);last=t;
+  // Rebuild the reveal mask from individual wipe dabs. Each dab waits
+  // 2.5 seconds from the moment it was cleaned, then fogs back over 3.5 seconds.
+  // This creates a gentle sequential return instead of restoring the whole
+  // cleaned area at once after the user's final swipe.
+  maskCtx.globalCompositeOperation='source-over';
+  maskCtx.fillStyle='#fff';maskCtx.fillRect(0,0,fw,fh);
+  const restoreDelay=2500, restoreDuration=3500;
+  clearDabs=clearDabs.filter(d=>t<d.at+restoreDelay+restoreDuration);
+  for(const d of clearDabs){
+    const age=t-d.at;
+    let clearAmount=1;
+    if(age>restoreDelay) clearAmount=1-Math.min(1,(age-restoreDelay)/restoreDuration);
+    if(clearAmount<=0) continue;
+    const gr=maskCtx.createRadialGradient(d.x,d.y,0,d.x,d.y,d.radius);
+    gr.addColorStop(0,`rgba(0,0,0,${clearAmount})`);
+    gr.addColorStop(.72,`rgba(0,0,0,${clearAmount*.98})`);
+    gr.addColorStop(1,'rgba(0,0,0,0)');
+    maskCtx.globalCompositeOperation='destination-out';maskCtx.fillStyle=gr;
+    maskCtx.beginPath();maskCtx.arc(d.x,d.y,d.radius,0,Math.PI*2);maskCtx.fill();
+  }
+  maskCtx.globalCompositeOperation='source-over';
+  fogCtx.clearRect(0,0,fw,fh);
+  fogCtx.drawImage(fogTexture,0,0);
+  fogCtx.globalCompositeOperation='destination-in';fogCtx.drawImage(mask,0,0);
+  fogCtx.globalCompositeOperation='source-over';
+  drawSnow(dt);
+}
+function boot(){resize();requestAnimationFrame(render)}
+window.addEventListener('resize',resize,{passive:true});
+video.addEventListener('loadedmetadata',()=>{});
+boot();
+})();
+</script>
+</body>
+</html>
