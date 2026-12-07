@@ -45,6 +45,14 @@ const sound=document.getElementById('sound'), start=document.getElementById('sta
 let fw=0,fh=0,sw=0,sh=0,mask,maskCtx,fogTexture,particles=[],clearDabs=[];
 let active=false,last=0,raf=0,prevPointer=null,lastDab=null;
 const rand=(a,b)=>a+Math.random()*(b-a);
+// Eraser radius in visible screen pixels. The canvas uses reduced internal resolution.
+const ERASER_RADIUS_PX=55;
+function getEraserRadius(){
+  return ERASER_RADIUS_PX*(fw/Math.max(1,stage.clientWidth));
+}
+function getBrushScale(){
+  return getEraserRadius()/Math.max(1,fw*.065);
+}
 
 function makeFogTexture(w,h){
   const c=document.createElement('canvas');c.width=w;c.height=h;
@@ -134,23 +142,24 @@ function createSnow(){
 }
 function erase(x,y){
   // Each cleaned spot gets its own timer, so separate wipes return one after another.
-  const radius=Math.max(fw*.065,32), now=performance.now();
+  const radius=getEraserRadius(), now=performance.now();
   if(lastDab && Math.hypot(x-lastDab.x,y-lastDab.y)<radius*.20) return;
   clearDabs.push({x,y,radius,at:now});
   lastDab={x,y};
 }
 function scatterSnow(x,y,swipeX,swipeY,speed){
   // Nearby flakes respond to the direction and speed of the finger swipe.
-  const sx=x/fw*sw, sy=y/fh*sh, radius=Math.max(48,Math.min(sw,sh)*.12), now=performance.now();
+  const sx=x/fw*sw, sy=y/fh*sh, scale=getBrushScale();
+  const radius=Math.max(1,Math.max(48,Math.min(sw,sh)*.12)*scale), now=performance.now();
   const wind=Math.min(1.9,Math.max(0,speed||0)/18);
   for(const p of particles){
     const dx=p.x-sx, dy=p.y-sy, d=Math.hypot(dx,dy);
     if(d<radius && now-p.lastKick>70){
       const falloff=1-d/radius, nx=dx/(d||1), ny=dy/(d||1);
-      const push=(1.5+falloff*2.8+wind*5.2)*falloff;
-      p.vx=Math.max(-9,Math.min(9,p.vx+nx*push+swipeX*(.45+wind*2.1)*falloff));
-      p.vy=Math.max(-8,Math.min(8,p.vy+ny*push-.55*falloff+swipeY*(.25+wind*1.25)*falloff));
-      p.spin+=rand(-.035,.035)*(falloff+wind);
+      const push=(1.5+falloff*2.8+wind*5.2)*falloff*scale;
+      p.vx=Math.max(-9*scale,Math.min(9*scale,p.vx+nx*push+swipeX*(.45+wind*2.1)*falloff*scale));
+      p.vy=Math.max(-8*scale,Math.min(8*scale,p.vy+ny*push-.55*falloff*scale+swipeY*(.25+wind*1.25)*falloff*scale));
+      p.spin+=rand(-.035,.035)*(falloff+wind)*scale;
       p.lastKick=now;
     }
   }
