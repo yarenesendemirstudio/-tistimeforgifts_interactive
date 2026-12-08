@@ -66,7 +66,8 @@ const rand=(a,b)=>a+Math.random()*(b-a);
 // Eraser radius in visible screen pixels. The canvas uses reduced internal resolution.
 const ERASER_RADIUS_PX=55;
 function getEraserRadius(){
-  const mobileScale = window.matchMedia("(max-width: 900px)").matches ? 0.6 : 1;\n  return ERASER_RADIUS_PX*mobileScale*(fw/Math.max(1,stage.clientWidth));
+  const mobileScale = window.matchMedia("(max-width: 900px)").matches ? 0.6 : 1;
+  return ERASER_RADIUS_PX*mobileScale*(fw/Math.max(1,stage.clientWidth));
 }
 function getBrushScale(){
   return getEraserRadius()/Math.max(1,fw*.065);
